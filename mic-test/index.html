@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mic test</title>
+<style>
+body{margin:0;padding:18px;background:#0b0d12;color:#e8ecf3;font:15px/1.45 system-ui,-apple-system,sans-serif;max-width:480px;margin:auto}
+h1{font-size:18px;margin:0 0 12px}
+.r{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #232a36}
+.r span:last-child{text-align:right;font-weight:600}
+.ok{color:#4fd1a5}.no{color:#ff4d5e}.mid{color:#ffb547}
+button{width:100%;margin-top:14px;padding:16px;font:600 16px system-ui;color:#fff;background:#ff4d5e;border:0;border-radius:12px}
+button:disabled{opacity:.5}
+.bar{height:10px;border-radius:6px;background:#141821;margin-top:14px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#4fd1a5,#ffb547,#ff4d5e)}
+#msg{margin-top:14px;padding:12px;border-radius:10px;background:#141821;min-height:20px}
+audio{width:100%;margin-top:12px}
+</style></head><body>
+<h1>Microphone test</h1>
+<div id="rows"></div>
+<button id="go">Test microphone (3 s)</button>
+<div class="bar"><i id="lvl"></i></div>
+<div id="msg">Tap the button and allow the microphone.</div>
+<audio id="au" controls hidden></audio>
+<script>
+const $=id=>document.getElementById(id);
+const rows=[];
+function row(k,v,c){rows.push(`<div class="r"><span>${k}</span><span class="${c}">${v}</span></div>`);$('rows').innerHTML=rows.join('')}
+row('Address',location.protocol==='file:'?'file (local)':location.protocol.replace(':',''),location.protocol==='https:'?'ok':'no');
+row('Secure page',window.isSecureContext?'yes':'no',window.isSecureContext?'ok':'no');
+let framed=false;try{framed=window.top!==window}catch(e){framed=true}
+row('Inside another page',framed?'yes (may block mic)':'no',framed?'no':'ok');
+row('Mic API',navigator.mediaDevices&&navigator.mediaDevices.getUserMedia?'available':'missing',navigator.mediaDevices&&navigator.mediaDevices.getUserMedia?'ok':'no');
+const permRow=rows.length;
+(async()=>{try{const p=await navigator.permissions.query({name:'microphone'});
+  const show=()=>{rows.length=permRow;row('Permission',p.state,p.state==='granted'?'ok':p.state==='denied'?'no':'mid')};show();p.onchange=show}
+ catch(e){row('Permission','unknown (asked on test)','mid')}})();
+$('go').onclick=async()=>{
+  const m=$('msg'),b=$('go');b.disabled=true;$('au').hidden=true;
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({audio:true});
+    m.innerHTML='<span class="ok">✓ Microphone works.</span> Say something for 3 seconds…';
+    const AC=window.AudioContext||window.webkitAudioContext,ctx=new AC();await ctx.resume();
+    const an=ctx.createAnalyser();an.fftSize=512;ctx.createMediaStreamSource(st).connect(an);
+    const buf=new Uint8Array(an.fftSize);let peak=0,run=true;
+    const tick=()=>{an.getByteTimeDomainData(buf);let s=0;for(const v of buf){const d=(v-128)/128;s+=d*d}
+      const l=Math.sqrt(s/buf.length);peak=Math.max(peak,l);$('lvl').style.width=Math.min(100,l*400)+'%';if(run)requestAnimationFrame(tick)};tick();
+    const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t));
+    const rec=mime?new MediaRecorder(st,{mimeType:mime}):null,ch=[];
+    if(rec){rec.ondataavailable=e=>e.data.size&&ch.push(e.data);rec.start()}
+    await new Promise(r=>setTimeout(r,3000));run=false;$('lvl').style.width='0';
+    if(rec){await new Promise(r=>{rec.onstop=r;rec.stop()})}
+    st.getTracks().forEach(t=>t.stop());ctx.close();
+    const heard=peak>0.01;
+    m.innerHTML=heard?'<span class="ok">✓ Heard your voice.</span> Play it back below.':'<span class="mid">! Mic opened but it heard almost nothing.</span> Check the mic is not covered or muted.';
+    if(rec&&ch.length){$('au').src=URL.createObjectURL(new Blob(ch,{type:rec.mimeType}));$('au').hidden=false}
+  }catch(e){
+    const n=e&&e.name||'Error';
+    const why={NotAllowedError:'Blocked. Either you tapped Don\'t Allow, or this page is not allowed to ask (local file / preview / not https).',
+      NotFoundError:'No microphone found on this device.',NotReadableError:'Another app is using the microphone.',
+      SecurityError:'This page is not secure (needs https).',TypeError:'Mic is not available on this page (needs https).'}[n]||'Unknown problem.';
+    m.innerHTML=`<span class="no">✗ ${n}</span><br>${why}`;
+  }
+  b.disabled=false};
+</script></body></html>
