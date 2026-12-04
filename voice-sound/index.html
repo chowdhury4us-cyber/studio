@@ -115,6 +115,7 @@ nav button span{font-size:18px}nav .on{color:var(--acc)}
 #help ol,#help ul{padding-left:18px;color:var(--mu);font-size:13px}#help li{margin:3px 0}
 kbd{font:11px ui-monospace,monospace;background:#0f131b;border:1px solid var(--line);border-radius:4px;padding:0 4px}
 @media(min-width:700px){.wavebox{height:200px}}
+[hidden]{display:none!important}
 </style></head>
 <body>
 <header class="row">
@@ -131,12 +132,12 @@ kbd{font:11px ui-monospace,monospace;background:#0f131b;border:1px solid var(--l
   <div class="lbl"><span>How it works</span></div>
   <ol>
     <li><b>Script</b> (☰): paste or load your lines. Each line is recorded on its own.</li>
-    <li><b>Record</b>: tap ▶ Guide to hear the AI voice, then REC and match it. Drag over a bad part and tap Patch to redo only that part.</li>
+    <li><b>Record</b>: tap ▶ Guide to hear the AI voice, then REC and match it. Drag over a bad part and tap Patch to redo only that part. Each new REC is kept as a take: tap a take to use it, or Borrow a good part from another take.</li>
     <li><b>Mix</b>: shape your voice, set the drone, music and effects, then Render.</li>
     <li><b>Cues</b>: drop music, swell, silence and sound-effect cues on the timeline.</li>
     <li><b>Report</b>: see how each line went and export the project file.</li>
   </ol>
-  <p class="tip">Your work is saved on this device. Laptop keys: <kbd>Space</kbd> play · <kbd>R</kbd> rec · <kbd>P</kbd> patch · <kbd>Z</kbd> undo · <kbd>⇧Z</kbd> redo · <kbd>←</kbd><kbd>→</kbd> line</p>
+  <p class="tip">Your work is saved on this device. Laptop keys: <kbd>Space</kbd> play · <kbd>R</kbd> rec · <kbd>P</kbd> patch · <kbd>Z</kbd> undo · <kbd>⇧Z</kbd> redo · <kbd>←</kbd><kbd>→</kbd> line · <kbd>+</kbd><kbd>−</kbd> zoom</p>
 </section>
 
 <!-- ================= RECORD ================= -->
@@ -162,7 +163,15 @@ kbd{font:11px ui-monospace,monospace;background:#0f131b;border:1px solid var(--l
     <div class="lbl"><span>Take</span><span id="selInfo">—</span></div>
     <div class="wavebox" id="wbox"><canvas id="wave"></canvas><div id="empty">Tap REC to record the line, or ⤓ to load a file</div></div>
     <div class="row time"><span id="tNow">0:00.0</span><span id="tVer"></span><span id="tDur">0:00.0</span></div>
+    <div class="row" style="gap:6px;margin-top:6px"><button class="ic" id="wzOut" style="width:32px;height:32px" aria-label="Zoom out">−</button><input type="range" id="wScroll" min="0" max="1000" value="0" class="grow" style="color:var(--vo)" aria-label="Scroll waveform"><button class="ic" id="wzIn" style="width:32px;height:32px" aria-label="Zoom in">＋</button></div>
     <div class="row chips" id="chips"></div>
+  </section>
+
+  <section class="card" id="takesCard" hidden>
+    <div class="lbl"><span>Takes · tap to use</span><span>up to 5 kept</span></div>
+    <div class="row chips" id="takes" style="margin-top:0"></div>
+    <div class="btnrow"><button id="borrow">⇄ Borrow a part from another take</button></div>
+    <p class="tip" id="borrowTip"></p>
   </section>
 
   <section class="card">
@@ -556,12 +565,15 @@ const DEF = () => ({ wpm: 130, gap: .7, guide: 'phone', pvoice: '', prate: .9, p
   vol: { vo: 0, dr: -16, tk: -22, mu: -9, fx: -10 }, mute: {}, solo: {} });
 const P = { name: 'My narration', lines: [], cues: [], set: DEF(), music: null, sfx: null };
 const S = { ctx: null, li: 0, sel: null, snap: null, cursor: 0, pre: 2, lvl: true, hearPol: false, mode: 'idle', ab: 'B', src: null, play: null, mic: null, patchCtx: null,
-            drag: null, raf: 0, tab: 'rec', noMic: false, mix: null, mixDirty: true, cueSel: null, ph: 0, zoom: 2, mixSrc: null, mixAt: 0, mixOff: 0 };
+            drag: null, raf: 0, tab: 'rec', view: null, borrow: false, target: null, wz: 1, wo: 0, noMic: false, mix: null, mixDirty: true, cueSel: null, ph: 0, zoom: 2, mixSrc: null, mixAt: 0, mixOff: 0 };
 const ZOOMS = [10, 20, 40, 80, 160];
-const newLine = (text = '', style = '') => ({ id: uid(), text, style, hist: [], idx: -1, guide: null, ver: 0, pol: null });
+const newLine = (text = '', style = '') => ({ id: uid(), text, style, takes: [{ hist: [], idx: -1 }], ti: 0, guide: null, ver: 0, pol: null,
+  get hist() { return this.takes[this.ti].hist; }, set hist(v) { this.takes[this.ti].hist = v; },
+  get idx() { return this.takes[this.ti].idx; }, set idx(v) { this.takes[this.ti].idx = v; } });
+const takeCur = t => t && t.hist[t.idx] || null;
 const ln = () => P.lines[S.li];
 const cur = L => (L || ln()) && ((L || ln()).hist[(L || ln()).idx] || null);
-const shown = () => { const L = ln(); return (S.ab === 'A' && L.idx > 0) ? L.hist[L.idx - 1] : cur(); };
+const shown = () => { const L = ln(); if (S.view !== null) return takeCur(L.takes[S.view]); return (S.ab === 'A' && L.idx > 0) ? L.hist[L.idx - 1] : cur(); };
 const sr = () => S.ctx.sampleRate;
 const dur = d => d ? d.data.length / sr() : 0;
 const styleOf = L => L.style || P.set.style;
@@ -582,7 +594,9 @@ async function doPersist() {
   const meta = { name: P.name, set: P.set, cues: P.cues, li: S.li, lines: P.lines.map(L => ({ id: L.id, text: L.text, style: L.style })), music: P.music && { name: P.music.name }, sfx: P.sfx && { name: P.sfx.name } };
   await dbSafe(async () => {
     await DB.set('project', meta);
-    for (const id of [...dirty]) { dirty.delete(id); const L = P.lines.find(x => x.id === id), c = L && cur(L); if (c) await DB.set('a:' + id, { sr: sr(), data: c.data }); else await DB.del('a:' + id); }
+    for (const id of [...dirty]) { dirty.delete(id); const L = P.lines.find(x => x.id === id);
+      if (L && L.takes.some(takeCur)) await DB.set('a:' + id, { sr: sr(), ti: L.ti, takes: L.takes.map(t => takeCur(t) ? takeCur(t).data : null) }); else await DB.del('a:' + id);
+      if (L && L.guide && L.guide.data) await DB.set('g:' + id, { sr: sr(), from: L.guide.from, sig: L.guide.sig || '', data: L.guide.data }); else await DB.del('g:' + id); }
   });
 }
 function markDirty(L) { dirty.add(L.id); persist(); }
@@ -591,7 +605,10 @@ async function restore() {
   if (!meta || !meta.lines || !meta.lines.length) return;
   P.name = meta.name || P.name; P.set = Object.assign(DEF(), meta.set || {}); P.set.polish = Object.assign(DEF().polish, P.set.polish || {}); P.set.vol = Object.assign(DEF().vol, P.set.vol || {});
   P.cues = meta.cues || []; P.lines = meta.lines.map(l => Object.assign(newLine(l.text, l.style), { id: l.id })); S.li = Math.min(meta.li || 0, P.lines.length - 1);
-  for (const L of P.lines) { try { const a = await DB.get('a:' + L.id); if (a && a.data) { L.hist = [{ data: a.sr === sr() ? a.data : E.resample(a.data, a.sr, sr()), label: 'Saved take', patch: null }]; L.idx = 0; } } catch (e) {} }
+  for (const L of P.lines) {
+    try { const a = await DB.get('a:' + L.id), rs = (d, r) => r === sr() ? d : E.resample(d, r, sr()), mk = d => d ? { hist: [{ data: rs(d, a.sr), label: 'Saved take', patch: null }], idx: 0 } : { hist: [], idx: -1 };
+      if (a && a.takes) { L.takes = a.takes.map(mk); L.ti = Math.min(a.ti || 0, L.takes.length - 1); } else if (a && a.data) L.takes = [mk(a.data)];
+      const gd = await DB.get('g:' + L.id); if (gd && gd.data) { const d = rs(gd.data, gd.sr); L.guide = { from: gd.from, sig: gd.sig, data: d, dur: d.length / sr() }; } } catch (e) {} }
   for (const k of ['music', 'sfx']) if (meta[k]) { try { const f = await DB.get(k); if (f) P[k] = { name: f.name, sr: f.sr, chs: f.chs }; } catch (e) {} }
 }
 
@@ -610,7 +627,7 @@ function toBuf(ctx, f) { const b = ctx.createBuffer(f.chs.length, f.chs[0].lengt
 function push(data, label, patch) {
   const L = ln(); L.hist = L.hist.slice(0, L.idx + 1); L.hist.push({ data, label, patch: patch || null });
   if (L.hist.length > 20) L.hist.shift();
-  L.idx = L.hist.length - 1; L.ver++; L.pol = null; S.ab = 'B'; S.sel = S.snap = null; S.cursor = 0; peaksKey = null; S.mixDirty = true; markDirty(L); refresh();
+  L.idx = L.hist.length - 1; L.ver++; L.pol = null; S.ab = 'B'; S.sel = S.snap = null; S.cursor = 0; S.wz = 1; S.wo = 0; peaksKey = null; S.mixDirty = true; markDirty(L); refresh();
 }
 function step(d) {
   const L = ln(), n = L.idx + d; if (n < 0 || n >= L.hist.length || S.mode !== 'idle') return;
@@ -662,7 +679,9 @@ async function toggleRec() {
   if (S.mode === 'rec') {
     const raw = S.mic.stop(); S.mic = null; setMode('idle');
     const t = E.trimTake(raw, sr()); if (!t) return toast('No voice heard — check the mic and try again');
-    push(t, 'New take'); chips([['good', 'Take ' + fmt(t.length / sr()) + ' ✓'], ['', 'Drag across a bad part to patch it']]); return;
+    const L = ln(); let kept = false;
+    if (cur()) { if (L.takes.length >= 5) { const drop = L.ti === 0 ? 1 : 0; L.takes.splice(drop, 1); if (drop < L.ti) L.ti--; } L.takes.push({ hist: [], idx: -1 }); L.ti = L.takes.length - 1; kept = true; }
+    push(t, 'New take'); chips([['good', 'Take ' + (L.ti + 1) + ' · ' + fmt(t.length / sr()) + ' ✓'], ['', kept ? 'Older takes kept below' : 'Drag across a bad part to patch it']]); return;
   }
   if (S.mode !== 'idle') return;
   try { await ensureCtx(); audioSession('play-and-record'); stopPlay(); S.mic = await micStart(); } catch (e) { return micError(e); }
@@ -673,6 +692,7 @@ async function toggleRec() {
 async function togglePatch() {
   if (S.mode === 'preroll') { stopPlay(); S.mic.stop(); S.mic = null; setMode('idle'); return toast('Patch cancelled'); }
   if (S.mode === 'patchrec') return finishPatch();
+  if (S.view !== null) return usePart();
   const L = ln(); if (S.mode !== 'idle' || !cur() || !S.sel) return;
   await ensureCtx(); stopPlay(); S.ab = 'B';
   const x = cur().data, snap = S.snap || E.snapSel(x, sr(), S.sel.a, S.sel.b), Pn = Math.min(S.pre, snap.a);
@@ -693,6 +713,22 @@ function finishPatch() {
   chips([['good', 'Patched ✓ ' + fmt(r.len)], [snap.qa && snap.qb ? 'good' : 'warn', snap.qa && snap.qb ? 'Both joins at pauses' : '! A join is mid-sound — blended 30 ms'],
     ['', S.lvl ? 'Loudness ' + (gainDb >= 0 ? '+' : '') + gainDb.toFixed(1) + ' dB' : 'Loudness unchanged']]);
   hearJoin();
+}
+function exitView() { S.view = null; S.borrow = false; S.target = null; S.sel = S.snap = null; S.wz = 1; S.wo = 0; peaksKey = null; }
+function usePart() {
+  const L = ln(), src = shown(), tgt = S.target, b = S.snap; if (!src || !tgt || !b || b.b - b.a < .05) return toast('Drag across the good part first');
+  const R = sr(), x = cur(L).data, ins = Float32Array.from(src.data.subarray(Math.round(b.a * R), Math.round(b.b * R)));
+  let gain = S.lvl ? E.matchGain(x, R, tgt.a, tgt.b, ins) : 1, pk = 0; for (const v of ins) pk = Math.max(pk, Math.abs(v * gain)); if (pk > .98) gain *= .98 / pk;
+  if (gain !== 1) for (let i = 0; i < ins.length; i++) ins[i] *= gain;
+  const F1 = Math.round((tgt.qa && b.qa ? .012 : .03) * R), F2 = Math.round((tgt.qb && b.qb ? .012 : .03) * R), o = E.splice(x, Math.round(tgt.a * R), Math.round(tgt.b * R), ins, F1, F2), from = S.view + 1;
+  stopPlay(); exitView(); push(o.data, 'Borrowed from take ' + from, { a: o.s / R, b: o.e / R, oa: tgt.a, ob: tgt.b });
+  chips([['good', 'Borrowed ' + fmt(ins.length / R) + ' from take ' + from + ' ✓'], [tgt.qa && tgt.qb && b.qa && b.qb ? 'good' : 'warn', tgt.qa && tgt.qb && b.qa && b.qb ? 'All joins at pauses' : '! A join is mid-sound — blended 30 ms']]); hearJoin();
+}
+function renderTakes() {
+  const L = ln(), n = L.takes.length; $('takesCard').hidden = n < 2 && S.view === null;
+  $('takes').innerHTML = L.takes.map((t, i) => { const c = takeCur(t); return `<button class="chip ${i === L.ti ? 'good' : S.view === i ? 'warn' : ''}" data-tk="${i}">${i === L.ti ? '● ' : S.view === i ? '◎ ' : ''}Take ${i + 1}${c ? ' · ' + fmt(c.data.length / sr()) : ''}</button>`; }).join('');
+  $('borrow').textContent = S.view !== null ? '✕ Cancel borrow' : S.borrow ? 'Now tap the take to borrow from (✕ cancel)' : '⇄ Borrow a part from another take';
+  $('borrowTip').textContent = S.view !== null ? 'Showing take ' + (S.view + 1) + '. Drag across the good part, then tap Use part.' : S.borrow ? 'The orange part of the current take will be replaced.' : 'Tap a take to make it the one you use. To mix takes, first drag across the bad part, then tap Borrow.';
 }
 function hearJoin() { const c = cur(); if (!c || !c.patch) return; S.ab = 'B'; playRange(c.data, c.patch.a - 1.2, c.patch.b + 1.2); }
 
@@ -733,7 +769,7 @@ async function toggleGuide() {
     } else if (eng === 'gemini') {
       if (!L.guide || L.guide.from !== 'gemini' || L.guide.sig !== sig(L)) {
         $('guideInfo').textContent = 'asking Gemini…'; const data = await geminiTTS(L.text, styleOf(L));
-        if (!S.guideBusy) return; L.guide = { from: 'gemini', sig: sig(L), data, dur: data.length / sr() }; matchUpdate();
+        if (!S.guideBusy) return; L.guide = { from: 'gemini', sig: sig(L), data, dur: data.length / sr() }; markDirty(L); matchUpdate();
       }
       S.guideBusy = false; playRange(L.guide.data, 0, null);
     } else {
@@ -868,7 +904,7 @@ function stereoWav(chs, rate) { const n = chs[0].length, il = new Float32Array(n
 function reportData() {
   const lay = layout(); const rows = P.lines.map((L, i) => { const c = cur(L), d = c ? dur(c) : 0, w = words(L.text), wpm = d ? Math.round(w / d * 60) : 0;
     const wr = c ? E.lineWarnings(c.data, sr(), w, P.set.wpm) : [], g = L.guide; let m = null; if (c && g) { m = { pace: +(d / g.dur).toFixed(2) }; if (g.data) { const r = E.matchReport(c.data, g.data, sr()); if (r) { m.pauses = r.gp; m.pausesMatched = r.matched; } } }
-    return { n: i + 1, id: L.id, text: L.text, style: L.style || '', start: lay.starts[i] === null ? null : +lay.starts[i].toFixed(2), duration: +d.toFixed(2), words: w, wpm, recorded: !!c, patched: L.hist.some(h => h.patch), flags: wr.map(x => x[1]), match: m }; });
+    return { n: i + 1, id: L.id, text: L.text, style: L.style || '', start: lay.starts[i] === null ? null : +lay.starts[i].toFixed(2), duration: +d.toFixed(2), words: w, wpm, takes: L.takes.filter(takeCur).length, recorded: !!c, patched: L.hist.some(h => h.patch), flags: wr.map(x => x[1]), match: m }; });
   return { format: 'vss1', project: P.name, targetWpm: P.set.wpm, gap: P.set.gap, totalDuration: +lay.total.toFixed(2), lines: rows, cues: P.cues, orb: P.cues.filter(c => c.type === 'orb').map(c => c.t) };
 }
 
@@ -878,7 +914,7 @@ function statusOf(L) { const c = cur(L); if (!c) return '○'; if (E.lineWarning
 function renderScript() {
   $('scriptList').innerHTML = P.lines.map((L, i) => { const c = cur(L); return `<div class="sl ${i === S.li ? 'cur' : ''}" data-i="${i}"><span>${i + 1}</span><span>${S.ctx ? statusOf(L) : c ? '✓' : '○'}</span><span class="tx">${esc(L.text || '(empty)')}</span><small>${c && S.ctx ? fmt(dur(c)) : ''}</small></div>`; }).join('') || '<p class="tip">No lines yet — paste your script below.</p>';
 }
-function gotoLine(i) { if (S.mode !== 'idle') return toast('Finish recording first'); i = Math.max(0, Math.min(P.lines.length - 1, i)); stopPlay(); chips([]); S.li = i; S.sel = S.snap = null; S.cursor = 0; S.ab = 'B'; peaksKey = null; persist(); refresh(); }
+function gotoLine(i) { if (S.mode !== 'idle') return toast('Finish recording first'); i = Math.max(0, Math.min(P.lines.length - 1, i)); stopPlay(); chips([]); exitView(); S.li = i; S.sel = S.snap = null; S.cursor = 0; S.ab = 'B'; peaksKey = null; persist(); refresh(); }
 function addLines(arr, replace) {
   if (replace) { P.lines = []; dirty.clear(); }
   arr.forEach(l => P.lines.push(newLine(l.text, l.style || ''))); if (!P.lines.length) P.lines.push(newLine()); if (replace) S.li = 0; S.mixDirty = true; persist(); refresh(); renderScript();
@@ -908,15 +944,15 @@ function renderCues() {
 }
 const tlc = $('tl'), tg = tlc.getContext('2d');
 function drawTl() {
-  const lay = layout(), m = S.mix, total = Math.max(lay.total + 2, P.cues.reduce((a, c) => Math.max(a, c.t + (c.fade || 0) + (c.len || 0)), 0) + 2, 12), pps = ZOOMS[S.zoom], k = window.devicePixelRatio || 1;
-  const wrap = $('tlwrap'), W = Math.max(wrap.clientWidth || 300, Math.round(total * pps)), H = 150; tlc.style.width = W + 'px'; tlc.style.height = H + 'px'; if (tlc.width !== Math.round(W * k)) { tlc.width = Math.round(W * k); tlc.height = Math.round(H * k); }
+  const wrap = $('tlwrap'), lay = layout(), m = S.mix, total = Math.max(lay.total + 2, P.cues.reduce((a, c) => Math.max(a, c.t + (c.fade || 0) + (c.len || 0)), 0) + 2, 12), pps = ZOOMS[S.zoom], k = window.devicePixelRatio || 1;
+  const W = Math.max(wrap.clientWidth || 300, Math.round(total * pps)), H = 150; tlc.style.width = W + 'px'; tlc.style.height = H + 'px'; if (tlc.width !== Math.round(W * k)) { tlc.width = Math.round(W * k); tlc.height = Math.round(H * k); }
   tg.setTransform(k, 0, 0, k, 0, 0); tg.clearRect(0, 0, W, H); tg.font = '10px system-ui'; const X = t => t * pps;
   tg.fillStyle = '#8a94a6'; tg.strokeStyle = '#232a36'; const stepT = pps >= 80 ? 1 : pps >= 40 ? 2 : pps >= 20 ? 5 : 10;
   for (let t = 0; t <= total; t += stepT) { tg.beginPath(); tg.moveTo(X(t) + .5, 0); tg.lineTo(X(t) + .5, 16); tg.stroke(); tg.fillText(fmt(t).replace(/\.0$/, ''), X(t) + 3, 11); }
   P.lines.forEach((L, i) => { if (lay.starts[i] === null) return; tg.fillStyle = i === S.li ? '#2a3a66' : '#1a2440'; tg.fillRect(X(lay.starts[i]), 22, Math.max(2, lay.durs[i] * pps), 24); tg.fillStyle = '#7aa7ff'; tg.fillText((i + 1) + ' ' + L.text.slice(0, 14), X(lay.starts[i]) + 4, 38); });
   if (P.music) { const st = E.musicEvents(P.cues).start, md = P.music.chs[0].length / P.music.sr; tg.fillStyle = '#10291f'; tg.fillRect(X(st), 54, Math.max(2, md * pps), 24); tg.fillStyle = '#4fd1a5'; tg.fillText('♪ ' + P.music.name.slice(0, 22), X(st) + 4, 70); }
   P.cues.forEach(c => { const d = CT[c.type], x = X(c.t); if (c.len) { tg.fillStyle = 'rgba(138,148,166,.18)'; tg.fillRect(x, 84, c.len * pps, 40); } tg.fillStyle = c.id === S.cueSel ? '#ffb547' : '#2a3140'; tg.beginPath(); tg.arc(x, 104, 12, 0, 7); tg.fill(); tg.fillStyle = c.id === S.cueSel ? '#111' : '#e8ecf3'; tg.font = '13px system-ui'; tg.textAlign = 'center'; tg.fillText(d[0], x, 109); tg.textAlign = 'left'; tg.font = '10px system-ui'; });
-  let ph = S.ph; if (S.mixSrc) ph = S.mixOff + (S.ctx.currentTime - S.mixAt); tg.fillStyle = '#ffb547'; tg.fillRect(X(ph) - 1, 0, 2, H);
+  let ph = S.ph; if (S.mixSrc) { ph = S.mixOff + (S.ctx.currentTime - S.mixAt); if (X(ph) > wrap.scrollLeft + wrap.clientWidth * .85 || X(ph) < wrap.scrollLeft) wrap.scrollLeft = X(ph) - wrap.clientWidth * .15; } tg.fillStyle = '#ffb547'; tg.fillRect(X(ph) - 1, 0, 2, H);
   $('phTime').textContent = fmt(ph); $('tlInfo').textContent = fmt(lay.total) + ' of voice';
 }
 $('tlwrap').addEventListener('click', ev => {
@@ -943,12 +979,13 @@ function setMode(m) { S.mode = m; if (m === 'idle') audioSession('playback'); re
 function refresh() {
   const L = ln(), c = cur(), idle = S.mode === 'idle', d = shown();
   $('empty').style.display = c || S.mode === 'rec' ? 'none' : 'grid';
-  $('rec').textContent = S.mode === 'rec' ? 'Stop' : 'REC'; $('rec').classList.toggle('live', S.mode === 'rec'); $('rec').disabled = S.noMic || !(idle || S.mode === 'rec');
-  const p = $('patch'); p.textContent = S.mode === 'preroll' ? 'Listen…' : S.mode === 'patchrec' ? 'Done' : 'Patch'; p.classList.toggle('live', S.mode === 'patchrec'); p.disabled = !((idle && c && S.sel) || S.mode === 'preroll' || S.mode === 'patchrec');
+  $('rec').textContent = S.mode === 'rec' ? 'Stop' : 'REC'; $('rec').classList.toggle('live', S.mode === 'rec'); $('rec').disabled = S.noMic || S.view !== null || !(idle || S.mode === 'rec');
+  const p = $('patch'); p.textContent = S.mode === 'preroll' ? 'Listen…' : S.mode === 'patchrec' ? 'Done' : 'Patch'; p.classList.toggle('live', S.mode === 'patchrec'); p.disabled = !((idle && c && S.sel) || S.mode === 'preroll' || S.mode === 'patchrec'); if (S.view !== null && idle) p.textContent = 'Use part';
   $('play').textContent = S.src && idle && !S.guideBusy ? '■' : '▶'; $('play').disabled = !(idle && d);
-  $('undo').disabled = !(idle && L.idx > 0); $('redo').disabled = !(idle && L.idx < L.hist.length - 1); $('playSel').disabled = !(idle && c && S.sel);
-  $('hear').disabled = !(idle && c && c.patch); $('ab').disabled = !(idle && L.idx > 0); $('clear').disabled = !(idle && S.sel); $('ab').textContent = 'A/B · ' + (S.ab === 'A' ? 'Before' : 'After');
-  $('tDur').textContent = fmt(dur(d)); $('tVer').textContent = c ? (S.ab === 'A' ? 'before: ' + L.hist[L.idx - 1].label : 'v' + (L.idx + 1) + ' · ' + c.label) : '';
+  const nv = S.view === null; $('undo').disabled = !(nv && idle && L.idx > 0); $('redo').disabled = !(nv && idle && L.idx < L.hist.length - 1); $('playSel').disabled = !(idle && c && S.sel);
+  $('hear').disabled = !(idle && c && c.patch); $('ab').disabled = !(nv && idle && L.idx > 0); $('clear').disabled = !(idle && S.sel); $('ab').textContent = 'A/B · ' + (S.ab === 'A' ? 'Before' : 'After');
+  renderTakes(); const dd = dur(d), sp = dd / S.wz; $('wScroll').disabled = S.wz <= 1; $('wScroll').value = dd - sp > 0 ? Math.round(Math.max(0, Math.min(dd - sp, S.wo)) / (dd - sp) * 1000) : 0; $('wzOut').disabled = S.wz <= 1; $('wzIn').disabled = !d || S.wz >= 16;
+  $('tDur').textContent = fmt(dur(d)); $('tVer').textContent = S.view !== null ? 'viewing take ' + (S.view + 1) + (S.wz > 1 ? ' · ×' + S.wz : '') : c ? (S.wz > 1 ? '×' + S.wz + ' · ' : '') + (S.ab === 'A' ? 'before: ' + L.hist[L.idx - 1].label : 'v' + (L.idx + 1) + ' · ' + c.label) : '';
   if (S.sel && S.snap) $('selInfo').textContent = fmt(S.snap.a) + ' → ' + fmt(S.snap.b) + ' · ' + (S.snap.b - S.snap.a).toFixed(2) + ' s'; else $('selInfo').textContent = c ? 'Drag across the bad part' : '—';
   $('pname').value !== P.name && document.activeElement !== $('pname') && ($('pname').value = P.name);
   $('lineNo').textContent = 'LINE ' + (S.li + 1) + ' / ' + P.lines.length; $('prevLine').disabled = S.li <= 0 || !idle; $('nextLine').disabled = S.li >= P.lines.length - 1 || !idle;
@@ -967,29 +1004,32 @@ function refresh() {
 /* ================= waveform ================= */
 const cv = $('wave'), g = cv.getContext('2d'); let peaks = null, peaksKey = null;
 function size() { const r = cv.getBoundingClientRect(), k = window.devicePixelRatio || 1; cv.width = Math.round(r.width * k); cv.height = Math.round(r.height * k); peaksKey = null; draw(); }
-function getPeaks(data, w) {
-  const L = ln(), key = L.id + ':' + L.ver + ':' + w + ':' + S.ab + ':' + data.length; if (peaksKey === key) return peaks;
-  peaks = new Float32Array(w * 2); const per = data.length / w;
-  for (let i = 0; i < w; i++) { let mn = 0, mx = 0; const a = Math.floor(i * per), b = Math.min(data.length, Math.floor((i + 1) * per) || a + 1); for (let j = a; j < b; j++) { const v = data[j]; if (v < mn) mn = v; if (v > mx) mx = v; } peaks[i * 2] = mn; peaks[i * 2 + 1] = mx; }
+function win(d) { const D = dur(d), span = D / S.wz; S.wo = Math.max(0, Math.min(D - span, S.wo)); return { o: S.wo, span, D }; }
+function getPeaks(data, w, wn) {
+  const L = ln(), key = L.id + ':' + L.ver + ':' + w + ':' + S.ab + ':' + S.view + ':' + data.length + ':' + wn.o.toFixed(3) + ':' + S.wz; if (peaksKey === key) return peaks;
+  peaks = new Float32Array(w * 2); const s0 = Math.floor(wn.o * sr()), per = wn.span * sr() / w;
+  for (let i = 0; i < w; i++) { let mn = 0, mx = 0; const a = s0 + Math.floor(i * per), b = Math.min(data.length, Math.max(a + 1, s0 + Math.floor((i + 1) * per))); for (let j = a; j < b; j++) { const v = data[j]; if (v < mn) mn = v; if (v > mx) mx = v; } peaks[i * 2] = mn; peaks[i * 2 + 1] = mx; }
   peaksKey = key; return peaks;
 }
 function draw() {
   if (S.tab !== 'rec') return; const W = cv.width, H = cv.height; g.clearRect(0, 0, W, H); const k = window.devicePixelRatio || 1;
   if (S.mode === 'rec' && S.mic) { g.fillStyle = '#ff4d5e'; const l = Math.min(1, S.mic.level() * 6); g.fillRect(0, H / 2 - l * H / 2, W, l * H); g.fillStyle = '#e8ecf3'; g.font = 13 * k + 'px system-ui'; g.fillText('● ' + fmt(S.mic.elapsed()), 10 * k, 20 * k); return; }
-  const d = shown(); if (!d) return; const D = dur(d), X = t => t / D * W, Pk = getPeaks(d.data, W);
+  const d = shown(); if (!d) return; let wn = win(d);
+  if (S.play && S.wz > 1) { const p0 = S.play.off + (S.ctx.currentTime - S.play.at); if (p0 < wn.o || p0 > wn.o + wn.span * .9) { S.wo = p0 - wn.span * .1; wn = win(d); } }
+  const X = t => (t - wn.o) / wn.span * W, Pk = getPeaks(d.data, W, wn);
   if (d.patch && S.ab === 'B') { g.fillStyle = 'rgba(79,209,165,.14)'; g.fillRect(X(d.patch.a), 0, X(d.patch.b) - X(d.patch.a), H); }
-  if (S.sel) { const a = Math.min(S.sel.a, S.sel.b), b = Math.max(S.sel.a, S.sel.b); g.fillStyle = 'rgba(255,181,71,.18)'; g.fillRect(X(a), 0, X(b) - X(a), H); }
-  g.fillStyle = S.ab === 'A' ? '#8a94a6' : '#7aa7ff'; const mid = H / 2;
+  if (S.sel) { const a = Math.min(S.sel.a, S.sel.b), b = Math.max(S.sel.a, S.sel.b); g.fillStyle = S.view !== null ? 'rgba(79,209,165,.2)' : 'rgba(255,181,71,.18)'; g.fillRect(X(a), 0, X(b) - X(a), H); }
+  g.fillStyle = S.view !== null ? '#b48cff' : S.ab === 'A' ? '#8a94a6' : '#7aa7ff'; const mid = H / 2;
   for (let i = 0; i < W; i++) { const y1 = mid - Pk[i * 2 + 1] * mid * .95, y2 = mid - Pk[i * 2] * mid * .95; g.fillRect(i, y1, 1, Math.max(1, y2 - y1)); }
   if (S.snap) { g.lineWidth = 2 * k; g.setLineDash([5 * k, 4 * k]); [[S.snap.a, S.snap.qa], [S.snap.b, S.snap.qb]].forEach(([t, q]) => { g.strokeStyle = q ? '#4fd1a5' : '#ffb547'; g.beginPath(); g.moveTo(X(t), 0); g.lineTo(X(t), H); g.stroke(); }); g.setLineDash([]); }
   let ph = S.cursor; if (S.play) ph = S.play.off + (S.ctx.currentTime - S.play.at); g.fillStyle = '#ffb547'; g.fillRect(X(ph) - k, 0, 2 * k, H); $('tNow').textContent = fmt(ph);
 }
 function loop() { cancelAnimationFrame(S.raf); const f = () => { draw(); if (S.tab === 'cues') drawTl(); $('meter').style.width = S.mic ? Math.min(100, S.mic.level() * 600) + '%' : '0'; if (S.play || S.mic || S.mixSrc) S.raf = requestAnimationFrame(f); }; S.raf = requestAnimationFrame(f); }
 const box = $('wbox');
-function tAt(ev) { const r = cv.getBoundingClientRect(), d = shown(); return Math.max(0, Math.min(dur(d), (ev.clientX - r.left) / r.width * dur(d))); }
+function tAt(ev) { const r = cv.getBoundingClientRect(), d = shown(), wn = win(d); return Math.max(0, Math.min(wn.D, wn.o + (ev.clientX - r.left) / r.width * wn.span)); }
 box.addEventListener('pointerdown', ev => {
   if (S.mode !== 'idle' || !cur()) return; S.ab = 'B'; box.setPointerCapture(ev.pointerId);
-  const t = tAt(ev), r = cv.getBoundingClientRect(), px = 14 / r.width * dur(cur());
+  const t = tAt(ev), r = cv.getBoundingClientRect(), px = 14 / r.width * win(shown()).span;
   if (S.sel && Math.abs(t - S.sel.a) < px) S.drag = { edge: 'a', x0: ev.clientX }; else if (S.sel && Math.abs(t - S.sel.b) < px) S.drag = { edge: 'b', x0: ev.clientX };
   else { S.sel = { a: t, b: t }; S.drag = { edge: 'b', x0: ev.clientX, fresh: true }; } S.snap = null; draw();
 });
@@ -998,7 +1038,7 @@ const endDrag = ev => {
   if (!S.drag) return; const fresh = S.drag.fresh, moved = Math.abs(ev.clientX - S.drag.x0) > 6; S.drag = null;
   if (fresh && !moved) { S.cursor = tAt(ev); S.sel = S.snap = null; if (S.src) togglePlay().then(togglePlay); refresh(); return; }
   if (S.sel.b < S.sel.a) [S.sel.a, S.sel.b] = [S.sel.b, S.sel.a]; if (!S.ctx) { refresh(); return; }
-  S.snap = E.snapSel(cur().data, sr(), S.sel.a, S.sel.b); S.cursor = S.snap.a;
+  S.snap = E.snapSel(shown().data, sr(), S.sel.a, S.sel.b); S.cursor = S.snap.a;
   chips([[S.snap.qa ? 'good' : 'warn', S.snap.qa ? 'Start at a pause ✓' : '! Start mid-sound'], [S.snap.qb ? 'good' : 'warn', S.snap.qb ? 'End at a pause ✓' : '! End mid-sound'], ['', S.snap.b - S.snap.a < .03 ? 'Insert point' : 'Replace ' + (S.snap.b - S.snap.a).toFixed(2) + ' s']]); refresh();
 };
 box.addEventListener('pointerup', endDrag); box.addEventListener('pointercancel', endDrag);
@@ -1012,7 +1052,7 @@ $('scriptBtn').onclick = () => { renderScript(); openSheet('sheetScript'); }; $(
 $('scriptList').onclick = e => { const r = e.target.closest('.sl'); if (r) { closeSheets(); showTab('rec'); gotoLine(+r.dataset.i); } };
 $('pasteAdd').onclick = () => { importText($('paste').value, false); $('paste').value = ''; }; $('pasteReplace').onclick = () => { importText($('paste').value, true); $('paste').value = ''; };
 $('lineAdd').onclick = () => { P.lines.splice(S.li + 1, 0, newLine()); S.li++; persist(); renderScript(); refresh(); };
-$('lineDel').onclick = () => { if (S.mode !== 'idle') return; if (cur() && !confirm('Delete this line and its recording?')) return; const L = ln(); dbSafe(() => DB.del('a:' + L.id)); P.lines.splice(S.li, 1); if (!P.lines.length) P.lines.push(newLine()); S.li = Math.min(S.li, P.lines.length - 1); S.mixDirty = true; persist(); renderScript(); refresh(); };
+$('lineDel').onclick = () => { if (S.mode !== 'idle') return; if (cur() && !confirm('Delete this line and its recording?')) return; const L = ln(); dbSafe(async () => { await DB.del('a:' + L.id); await DB.del('g:' + L.id); }); P.lines.splice(S.li, 1); if (!P.lines.length) P.lines.push(newLine()); S.li = Math.min(S.li, P.lines.length - 1); S.mixDirty = true; persist(); renderScript(); refresh(); };
 $('scriptFile').onclick = () => $('fileScript').click();
 $('fileScript').onchange = async () => { const f = $('fileScript').files[0]; $('fileScript').value = ''; if (!f) return; if (f.size > 2e6) return toast('File too big for a script'); importText(await f.text(), P.lines.every(L => !L.text.trim() && !cur(L))); };
 $('prevLine').onclick = () => gotoLine(S.li - 1); $('nextLine').onclick = () => gotoLine(S.li + 1);
@@ -1023,12 +1063,22 @@ $('lineStyle').addEventListener('input', () => { ln().style = $('lineStyle').val
 $('pname').addEventListener('input', () => { P.name = $('pname').value || 'My narration'; persist(); });
 $('guide').onclick = toggleGuide; $('guideSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; stopPlay(); P.set.guide = b.dataset.v; persist(); refresh(); };
 $('guideFile').onclick = () => $('fileGuide').click();
-$('fileGuide').onchange = async () => { const f = $('fileGuide').files[0]; $('fileGuide').value = ''; if (!f) return; try { const b = await decodeFile(f), L = ln(), data = E.resample(mono(b), b.sampleRate, sr()); L.guide = { from: 'file', data, dur: data.length / sr() }; toast('Guide loaded'); refresh(); } catch (e) { toast('Could not read that audio file'); } };
+$('fileGuide').onchange = async () => { const f = $('fileGuide').files[0]; $('fileGuide').value = ''; if (!f) return; try { const b = await decodeFile(f), L = ln(), data = E.resample(mono(b), b.sampleRate, sr()); L.guide = { from: 'file', data, dur: data.length / sr() }; markDirty(L); toast('Guide loaded'); refresh(); } catch (e) { toast('Could not read that audio file'); } };
 $('loadBtn').onclick = () => S.mode === 'idle' && $('file').click();
 $('rec').onclick = toggleRec; $('patch').onclick = togglePatch; $('play').onclick = togglePlay; $('undo').onclick = () => step(-1); $('redo').onclick = () => step(1); $('hear').onclick = hearJoin;
 $('playSel').onclick = async () => { if (!S.snap) return; await ensureCtx(); S.ab = 'B'; playRange(cur().data, S.snap.a - .4, S.snap.b + .4); };
 $('ab').onclick = async () => { stopPlay(); await ensureCtx(); S.ab = S.ab === 'A' ? 'B' : 'A'; peaksKey = null; refresh(); const c = cur(), d = shown(); if (!c || !c.patch) return; if (S.ab === 'A') playRange(d.data, c.patch.oa - 1.2, c.patch.ob + 1.2); else playRange(d.data, c.patch.a - 1.2, c.patch.b + 1.2); };
 $('clear').onclick = () => { S.sel = S.snap = null; chips([]); refresh(); };
+$('takes').onclick = e => { const b = e.target.closest('[data-tk]'); if (!b || S.mode !== 'idle') return; const L = ln(), i = +b.dataset.tk; stopPlay();
+  if (S.borrow && i !== L.ti) { S.target = S.snap; S.view = i; S.borrow = false; S.sel = S.snap = null; S.cursor = 0; S.wz = 1; S.wo = 0; peaksKey = null; chips([['', 'Drag across the good part of take ' + (i + 1)]]); }
+  else if (S.view !== null) { exitView(); chips([]); }
+  else if (i !== L.ti) { L.ti = i; L.ver++; L.pol = null; S.sel = S.snap = null; S.wz = 1; S.wo = 0; S.mixDirty = true; peaksKey = null; markDirty(L); chips([['good', 'Using take ' + (i + 1)]]); }
+  refresh(); };
+$('borrow').onclick = () => { if (S.mode !== 'idle') return; if (S.view !== null || S.borrow) { exitView(); chips([]); return refresh(); } if (!S.snap) return toast('First drag across the bad part of this take'); S.borrow = true; refresh(); };
+function zoomTo(z) { const d = shown(); if (!d) return; const D = dur(d), c = S.snap ? (S.snap.a + S.snap.b) / 2 : S.cursor; S.wz = Math.max(1, Math.min(16, z)); S.wo = c - D / S.wz / 2; refresh(); }
+$('wzIn').onclick = () => zoomTo(S.wz * 2); $('wzOut').onclick = () => zoomTo(S.wz / 2);
+$('wScroll').addEventListener('input', () => { const d = shown(); if (!d) return; const D = dur(d); S.wo = +$('wScroll').value / 1000 * (D - D / S.wz); draw(); });
+box.addEventListener('wheel', e => { const d = shown(); if (!d) return; if (e.ctrlKey) { e.preventDefault(); zoomTo(S.wz * (e.deltaY < 0 ? 2 : .5)); } else if (S.wz > 1) { e.preventDefault(); S.wo += (e.deltaX || e.deltaY) / cv.clientWidth * dur(d) / S.wz; refresh(); } }, { passive: false });
 $('preSeg').onclick = e => { const b = e.target.closest('button'); if (b) { S.pre = +b.dataset.v; refresh(); } };
 $('lvlSw').onclick = () => { S.lvl = !S.lvl; refresh(); }; $('polSw').onclick = () => { S.hearPol = !S.hearPol; refresh(); };
 // load audio into current line
@@ -1080,7 +1130,7 @@ $('clearAll').onclick = async () => { if (!confirm('Delete the script, all recor
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => $('sheetSet').classList.contains('on') && loadSettingsUi();
 document.addEventListener('keydown', e => {
   if (e.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || S.tab !== 'rec') return; const k = e.key.toLowerCase();
-  if (k === ' ') { e.preventDefault(); togglePlay(); } else if (k === 'r') toggleRec(); else if (k === 'p') togglePatch(); else if (k === 'z') step(e.shiftKey ? 1 : -1); else if (k === 'arrowleft') gotoLine(S.li - 1); else if (k === 'arrowright') gotoLine(S.li + 1); else if (k === 'escape') $('clear').click();
+  if (k === '=' || k === '+') zoomTo(S.wz * 2); else if (k === '-') zoomTo(S.wz / 2); else if (k === ' ') { e.preventDefault(); togglePlay(); } else if (k === 'r') toggleRec(); else if (k === 'p') togglePatch(); else if (k === 'z') step(e.shiftKey ? 1 : -1); else if (k === 'arrowleft') gotoLine(S.li - 1); else if (k === 'arrowright') gotoLine(S.li + 1); else if (k === 'escape') $('clear').click();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && S.mode !== 'idle') { if (S.mode === 'rec') toggleRec(); else if (S.mode === 'patchrec') finishPatch(); else togglePatch(); } });
 window.addEventListener('beforeunload', e => { if (DB.dead && P.lines.some(L => L.hist.length)) { e.preventDefault(); e.returnValue = ''; } });
