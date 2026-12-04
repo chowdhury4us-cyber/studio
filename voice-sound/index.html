@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Voice &amp; Sound Studio — Patch</title>
+<style>
+:root{--bg:#0b0d12;--pan:#141821;--line:#232a36;--tx:#e8ecf3;--mu:#8a94a6;--acc:#ffb547;--rec:#ff4d5e;--ok:#4fd1a5;--vo:#7aa7ff}
+*{box-sizing:border-box;margin:0}
+html,body{background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,-apple-system,sans-serif}
+body{max-width:720px;margin:auto;padding-bottom:calc(16px + env(safe-area-inset-bottom));-webkit-user-select:none;user-select:none}
+button{font:inherit;color:inherit;background:var(--pan);border:1px solid var(--line);border-radius:10px;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.35;cursor:default}
+.ic{width:40px;height:40px;display:grid;place-items:center;font-size:17px}
+.row{display:flex;align-items:center;gap:8px}
+header{padding:12px 14px 8px;justify-content:space-between}
+header b{display:block;font-size:15px}header small{color:var(--mu);font-size:12px}
+.card{margin:0 12px 10px;background:var(--pan);border:1px solid var(--line);border-radius:14px;padding:12px}
+.lbl{font-size:11px;color:var(--mu);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px;display:flex;justify-content:space-between;gap:8px}
+#lineText{font-size:17px;min-height:28px;outline:none;-webkit-user-select:text;user-select:text}
+#lineText:empty::before{content:attr(data-ph);color:var(--mu)}
+.wavebox{position:relative;height:140px;border-radius:10px;background:#0f131b;overflow:hidden;touch-action:none}
+canvas{width:100%;height:100%;display:block}
+#empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--mu);font-size:13px;text-align:center;padding:0 20px;pointer-events:none}
+.time{justify-content:space-between;color:var(--mu);font-size:11px;margin-top:5px;font-variant-numeric:tabular-nums}
+.chips{gap:6px;margin-top:8px;flex-wrap:wrap;min-height:24px}
+.chip{font-size:12px;padding:3px 9px;border-radius:99px;background:#1c2230;border:1px solid var(--line)}
+.chip.good{color:var(--ok);border-color:#1f4a3d;background:#10241e}
+.chip.warn{color:var(--acc);border-color:#5a4520;background:#2a2110}
+.chip.bad{color:var(--rec);border-color:#5a2730;background:#2a1418}
+.opts{justify-content:space-between;flex-wrap:wrap;gap:10px}
+.seg{display:flex;background:#0f131b;border-radius:10px;padding:3px;gap:3px}
+.seg button{border:0;background:none;padding:6px 10px;font-size:12px;color:var(--mu);border-radius:8px}
+.seg button.on{background:var(--pan);color:var(--tx);box-shadow:0 0 0 1px var(--line)}
+.olbl{font-size:12px;color:var(--mu);margin-right:2px}
+.sw{width:44px;height:26px;border-radius:99px;background:#2a3140;position:relative;padding:0;border:0}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .15s}
+.sw[aria-pressed=true]{background:var(--ok)}.sw[aria-pressed=true]::after{left:21px}
+.tip{color:var(--mu);font-size:12px;margin-top:8px}
+.transport{justify-content:center;gap:12px;padding:8px 0 4px}
+.big{width:72px;height:72px;border-radius:50%;font-size:13px;font-weight:700;color:#fff}
+#rec{background:var(--rec);border:4px solid #3a1a20}
+#patch{background:#2b2010;border:4px solid #5a4520;color:var(--acc)}
+#patch.live,#rec.live{animation:pulse 1s infinite}
+#patch.live{background:var(--rec);color:#fff;border-color:#3a1a20}
+@keyframes pulse{50%{box-shadow:0 0 0 8px rgba(255,77,94,.25)}}
+.sub{justify-content:center;gap:8px;flex-wrap:wrap}
+.sub button{padding:7px 12px;font-size:12px}
+.meter{height:4px;border-radius:4px;background:#0f131b;margin:8px 12px 0;overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok),var(--acc),var(--rec))}
+#toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#232a36;color:var(--tx);padding:9px 14px;border-radius:12px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;text-align:center}
+#toast.show{opacity:1}
+#help{display:none}#help.show{display:block}
+#help ol{padding-left:18px;color:var(--mu);font-size:13px}#help li{margin:3px 0}
+kbd{font:11px ui-monospace,monospace;background:#0f131b;border:1px solid var(--line);border-radius:4px;padding:0 4px}
+@media(min-width:700px){.wavebox{height:200px}}
+</style></head>
+<body>
+
+<header class="row">
+  <div><b>Voice &amp; Sound Studio</b><small id="sub">Patch · fix only the bad part</small></div>
+  <div class="row">
+    <button class="ic" id="load" aria-label="Load audio file" title="Load audio">⤓</button>
+    <button class="ic" id="export" aria-label="Export WAV" title="Export WAV" disabled>⤒</button>
+    <button class="ic" id="helpBtn" aria-label="Help" title="Help">?</button>
+  </div>
+</header>
+<input type="file" id="file" accept="audio/*" hidden>
+
+<section class="card" id="help">
+  <div class="lbl"><span>How to patch</span></div>
+  <ol>
+    <li>Tap <b>REC</b> and read the whole line. Tap again to stop.</li>
+    <li>Drag across the bad part. The dashed lines show where the cut will really happen (snapped to a pause).</li>
+    <li>Tap <b>Patch</b>. You hear the lead-in, then speak only the bad part. Tap again when done.</li>
+    <li>The app plays the join for you. Use <b>A/B</b> to compare, <b>↶</b> to undo.</li>
+  </ol>
+  <p class="tip">Laptop keys: <kbd>Space</kbd> play · <kbd>R</kbd> rec · <kbd>P</kbd> patch · <kbd>Z</kbd> undo · <kbd>⇧Z</kbd> redo · <kbd>Esc</kbd> clear</p>
+</section>
+
+<section class="card">
+  <div class="lbl"><span>Line</span><span id="lineInfo"></span></div>
+  <div id="lineText" contenteditable="true" spellcheck="false" data-ph="Type or paste the line you will read…"></div>
+</section>
+
+<section class="card">
+  <div class="lbl"><span>Take</span><span id="selInfo">—</span></div>
+  <div class="wavebox" id="wbox"><canvas id="wave"></canvas><div id="empty">Tap REC to record the line, or ⤓ to load a file</div></div>
+  <div class="row time"><span id="tNow">0:00.0</span><span id="tVer"></span><span id="tDur">0:00.0</span></div>
+  <div class="row chips" id="chips"></div>
+</section>
+
+<section class="card">
+  <div class="row opts">
+    <div class="row"><span class="olbl">Lead-in</span>
+      <div class="seg" id="preSeg"><button data-v="1">1 s</button><button data-v="2" class="on">2 s</button><button data-v="3">3 s</button></div></div>
+    <div class="row"><span class="olbl">Match loudness</span><button class="sw" id="lvlSw" aria-pressed="true" aria-label="Match loudness"></button></div>
+  </div>
+  <p class="tip">🎧 Headphones give the cleanest patch. Patch on the same day and same mic distance as the take.</p>
+</section>
+
+<div class="meter"><i id="meter"></i></div>
+<div class="row transport">
+  <button class="ic" id="undo" aria-label="Undo" disabled>↶</button>
+  <button class="ic" id="play" aria-label="Play" disabled>▶</button>
+  <button class="big" id="rec">REC</button>
+  <button class="big" id="patch" disabled>Patch</button>
+  <button class="ic" id="redo" aria-label="Redo" disabled>↷</button>
+</div>
+<div class="row sub">
+  <button id="playSel" disabled>▷ Selection</button>
+  <button id="hear" disabled>◐ Hear join</button>
+  <button id="ab" disabled>A/B · After</button>
+  <button id="clear" disabled>✕ Clear</button>
+</div>
+<div id="toast"></div>
+
+<!-- ================= ENGINE (pure functions, no DOM) ================= -->
+<script id="engine">
+const Engine = (() => {
+  const FR = 0.01; // 10 ms analysis frames
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  function env(x, sr) {
+    const n = Math.max(1, Math.round(sr * FR)), m = Math.max(1, Math.ceil(x.length / n)), e = new Float32Array(m);
+    for (let i = 0; i < m; i++) {
+      const a = i * n, b = Math.min(x.length, a + n); let s = 0;
+      for (let j = a; j < b; j++) s += x[j] * x[j];
+      e[i] = b > a ? Math.sqrt(s / (b - a)) : 0;
+    }
+    return { e, n };
+  }
+  function pct(e, p) { const a = Float32Array.from(e).sort(); return a[clamp(Math.floor(p * (a.length - 1)), 0, a.length - 1)]; }
+  // Adaptive voice/silence threshold from the take's own noise floor and loud level
+  function thr(e) { const lo = pct(e, .1), hi = pct(e, .95); return Math.max(lo * 1.5, lo + (hi - lo) * .08, 2e-3); }
+  function runs(e, t, minLen, above) {
+    const out = []; let s = -1;
+    for (let i = 0; i <= e.length; i++) {
+      const on = i < e.length && (above ? e[i] >= t : e[i] < t);
+      if (on && s < 0) s = i;
+      else if (!on && s >= 0) { if (i - s >= minLen) out.push([s, i - 1]); s = -1; }
+    }
+    return out;
+  }
+  function analyze(x, sr) { const E = env(x, sr); E.t = thr(E.e); E.quiet = runs(E.e, E.t, 3, false); return E; }
+  function zc(x, i, r) {
+    let best = i, bd = Infinity;
+    for (let j = Math.max(1, i - r); j <= Math.min(x.length - 1, i + r); j++)
+      if ((x[j - 1] <= 0 && x[j] > 0) || (x[j - 1] >= 0 && x[j] < 0)) { const d = Math.abs(j - i); if (d < bd) { bd = d; best = j; } }
+    return best;
+  }
+  // Move a time to the nearest pause (>=30 ms) within ±w s; else to the quietest point
+  function snapPoint(x, sr, E, time, w = 0.35) {
+    const dur = x.length / sr;
+    if (time <= .005) return { t: 0, q: true };
+    if (time >= dur - .005) return { t: dur, q: true };
+    const { e, n } = E, ti = Math.min(e.length - 1, Math.floor(time * sr / n)), W = Math.round(w * sr / n);
+    const lo = Math.max(0, ti - W), hi = Math.min(e.length - 1, ti + W);
+    let best = null;
+    for (const [s, f] of E.quiet) {
+      if (f < lo || s > hi) continue;
+      const m = Math.min(2, Math.floor((f - s) / 2)), c = clamp(ti, s + m, f - m), d = Math.abs(c - ti);
+      if (!best || d < best.d) best = { c, d };
+    }
+    let fi;
+    if (best) fi = best.c; else { fi = lo; for (let i = lo; i <= hi; i++) if (e[i] < e[fi]) fi = i; }
+    const smp = zc(x, Math.min(x.length - 1, fi * n + (n >> 1)), Math.round(sr * .002));
+    return { t: smp / sr, q: !!best };
+  }
+  function snapSel(x, sr, a, b) {
+    if (b < a) [a, b] = [b, a];
+    const E = analyze(x, sr), A = snapPoint(x, sr, E, a), B = snapPoint(x, sr, E, b);
+    return { a: A.t, b: Math.max(A.t, B.t), qa: A.q, qb: B.q };
+  }
+  function trimVoiced(y, sr, pre = .08, post = .12) {
+    const { e, n } = env(y, sr), t = thr(e), r = runs(e, t, 3, true);
+    if (!r.length || pct(e, .98) < pct(e, .1) * 4) return null;
+    return { s: Math.max(0, r[0][0] * n - Math.round(pre * sr)), f: Math.min(y.length, (r[r.length - 1][1] + 1) * n + Math.round(post * sr)) };
+  }
+  function voicedRms(y, sr) {
+    if (y.length < sr * .05) return 0;
+    const { e } = env(y, sr), lo = pct(e, .1);
+    if (pct(e, .95) < lo * 4 + 1e-4) return 0;
+    const t = thr(e); let s = 0, c = 0;
+    for (const v of e) if (v >= t) { s += v * v; c++; }
+    return c >= 5 ? Math.sqrt(s / c) : 0;
+  }
+  function matchGain(x, sr, a, b, ins) {
+    const L = Math.round(4 * sr), ai = Math.round(a * sr), bi = Math.round(b * sr);
+    const p1 = x.subarray(Math.max(0, ai - L), ai), p2 = x.subarray(bi, Math.min(x.length, bi + L));
+    const ref = new Float32Array(p1.length + p2.length); ref.set(p1); ref.set(p2, p1.length);
+    const r1 = voicedRms(ref, sr), r2 = voicedRms(ins, sr);
+    return r1 && r2 ? clamp(r1 / r2, .5, 2.5) : 1;
+  }
+  // Replace x[ai,bi) with ins; equal-power crossfades of F1 / F2 samples at the joins
+  function splice(x, ai, bi, ins, F1, F2) {
+    ai = clamp(ai, 0, x.length); bi = clamp(bi, ai, x.length);
+    F1 = Math.max(0, Math.min(F1, ai, Math.floor(ins.length / 3)));
+    F2 = Math.max(0, Math.min(F2, x.length - bi, Math.floor(ins.length / 3)));
+    const out = new Float32Array(ai + ins.length - F1 + (x.length - bi) - F2);
+    let o = 0;
+    out.set(x.subarray(0, ai - F1), 0); o = ai - F1;
+    for (let i = 0; i < F1; i++) { const th = (i + .5) / F1 * Math.PI / 2; out[o++] = x[ai - F1 + i] * Math.cos(th) + ins[i] * Math.sin(th); }
+    out.set(ins.subarray(F1, ins.length - F2), o); o += ins.length - F1 - F2;
+    for (let i = 0; i < F2; i++) { const th = (i + .5) / F2 * Math.PI / 2; out[o++] = ins[ins.length - F2 + i] * Math.cos(th) + x[bi + i] * Math.sin(th); }
+    out.set(x.subarray(bi + F2), o);
+    return { data: out, s: ai - F1, e: ai - F1 + ins.length };
+  }
+  // raw = mic recording that began when the lead-in (P s) started playing
+  function makePatch(x, sr, sel, raw, P, opt = {}) {
+    if (!raw || raw.length < sr * .1) return { error: 'Recording too short — speak, then tap Patch again' };
+    const skip = Math.min(raw.length, Math.max(0, Math.round((P - .15) * sr)));
+    const rest = raw.subarray(skip), tr = trimVoiced(rest, sr);
+    if (!tr) return { error: 'No voice heard in the patch — try again' };
+    const ins = Float32Array.from(rest.subarray(tr.s, tr.f));
+    if (ins.length < sr * .12) return { error: 'Patch too short to use — say a little more' };
+    let gain = opt.level === false ? 1 : matchGain(x, sr, sel.a, sel.b, ins), pk = 0;
+    for (const v of ins) pk = Math.max(pk, Math.abs(v * gain));
+    if (pk > .98) gain *= .98 / pk;
+    if (gain !== 1) for (let i = 0; i < ins.length; i++) ins[i] *= gain;
+    const F1 = Math.round((sel.qa ? .012 : .03) * sr), F2 = Math.round((sel.qb ? .012 : .03) * sr);
+    const o = splice(x, Math.round(sel.a * sr), Math.round(sel.b * sr), ins, F1, F2);
+    return { data: o.data, start: o.s / sr, end: o.e / sr, gain, len: ins.length / sr };
+  }
+  function trimTake(raw, sr) {
+    const tr = trimVoiced(raw, sr, .3, .4);
+    return tr ? Float32Array.from(raw.subarray(tr.s, tr.f)) : null;
+  }
+  function wav(data, sr) {
+    const b = new ArrayBuffer(44 + data.length * 2), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + data.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, data.length * 2, true);
+    for (let i = 0; i < data.length; i++) { const s = clamp(data[i], -1, 1); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+    return b;
+  }
+  return { env, thr, analyze, snapPoint, snapSel, trimVoiced, matchGain, splice, makePatch, trimTake, wav };
+})();
+if (typeof module !== 'undefined') module.exports = Engine;
+</script>
+
+<!-- ================= UI ================= -->
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const S = { ctx: null, hist: [], idx: -1, sel: null, snap: null, cursor: 0, pre: 2, lvl: true, mode: 'idle',
+            ab: 'B', src: null, play: null, mic: null, patchCtx: null, drag: null, raf: 0 };
+const cur = () => S.hist[S.idx] || null;
+const shown = () => (S.ab === 'A' && S.idx > 0) ? S.hist[S.idx - 1] : cur();
+const sr = () => S.ctx.sampleRate;
+const dur = d => d ? d.data.length / sr() : 0;
+const fmt = t => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); };
+
+let toastT; function toast(msg, ms = 2600) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+function chips(list) { $('chips').innerHTML = list.map(([c, t]) => `<span class="chip ${c}">${t}</span>`).join(''); }
+
+async function ensureCtx() {
+  if (!S.ctx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) throw new Error('No Web Audio'); S.ctx = new C(); }
+  if (S.ctx.state !== 'running') await S.ctx.resume();
+}
+function audioSession(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {} }
+
+/* ---------- history ---------- */
+function push(data, label, patch) {
+  S.hist = S.hist.slice(0, S.idx + 1); S.hist.push({ data, label, patch: patch || null });
+  if (S.hist.length > 30) S.hist.shift();
+  S.idx = S.hist.length - 1; S.ab = 'B'; S.sel = null; S.snap = null; S.cursor = 0; peaksKey = null;
+  refresh();
+}
+function step(d) { const n = S.idx + d; if (n < 0 || n >= S.hist.length || S.mode !== 'idle') return; stopPlay(); S.idx = n; S.ab = 'B'; S.sel = S.snap = null; peaksKey = null; chips([['', (d < 0 ? 'Undo → ' : 'Redo → ') + cur().label]]); refresh(); }
+
+/* ---------- mic ---------- */
+async function micStart() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+  const ctx = S.ctx, src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain();
+  mute.gain.value = 0; const chunks = []; let lvl = 0;
+  proc.onaudioprocess = e => { const d = e.inputBuffer.getChannelData(0); chunks.push(new Float32Array(d)); let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] * d[i]; lvl = Math.sqrt(s / (d.length / 4)); };
+  src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  const t0 = ctx.currentTime;
+  return {
+    level: () => lvl, elapsed: () => ctx.currentTime - t0,
+    stop() {
+      proc.onaudioprocess = null; try { src.disconnect(); proc.disconnect(); mute.disconnect(); } catch (e) {}
+      stream.getTracks().forEach(t => t.stop());
+      let n = 0; chunks.forEach(c => n += c.length); const out = new Float32Array(n); let o = 0; chunks.forEach(c => { out.set(c, o); o += c.length; });
+      return out;
+    }
+  };
+}
+function micError(e) {
+  const bad = location.protocol !== 'https:' && location.hostname !== 'localhost';
+  toast(bad ? 'Open this from its https link — the mic is blocked on local files' : e && e.name === 'NotAllowedError' ? 'Microphone blocked — Safari aA menu → Website Settings → Microphone → Allow' : 'Could not open the microphone', 4500);
+}
+
+/* ---------- playback ---------- */
+function stopPlay() { if (S.src) { const s = S.src; S.src = null; try { s.stop(); } catch (e) {} } S.play = null; refresh(); }
+function playRange(data, t0, t1, onend) {
+  stopPlay();
+  const ctx = S.ctx, d = data.length / ctx.sampleRate, off = Math.max(0, Math.min(t0, d)), end = Math.min(d, t1 == null ? d : t1);
+  if (end - off < .02) { onend && onend(); return; }
+  const b = ctx.createBuffer(1, data.length, ctx.sampleRate); b.getChannelData(0).set(data);
+  const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0, off, end - off);
+  S.src = s; S.play = { at: ctx.currentTime, off, end };
+  s.onended = () => { if (S.src === s) { S.src = null; S.play = null; refresh(); onend && onend(); } };
+  loop(); refresh();
+}
+async function togglePlay() {
+  if (S.mode !== 'idle') return;
+  if (S.src) return stopPlay();
+  const d = shown(); if (!d) return; await ensureCtx(); audioSession('playback');
+  playRange(d.data, S.cursor >= dur(d) - .05 ? 0 : S.cursor, null);
+}
+
+/* ---------- full take ---------- */
+async function toggleRec() {
+  if (S.mode === 'rec') {
+    const raw = S.mic.stop(); S.mic = null; setMode('idle');
+    const t = Engine.trimTake(raw, sr());
+    if (!t) return toast('No voice heard — check the mic and try again');
+    push(t, 'New take'); chips([['good', 'Take ' + fmt(t.length / sr()) + ' ✓'], ['', 'Drag across a bad part to patch it']]);
+    return;
+  }
+  if (S.mode !== 'idle') return;
+  try { await ensureCtx(); audioSession('play-and-record'); stopPlay(); S.mic = await micStart(); } catch (e) { return micError(e); }
+  setMode('rec'); chips([['bad', '● Recording the whole line']]); loop();
+}
+
+/* ---------- patch ---------- */
+async function togglePatch() {
+  if (S.mode === 'preroll') { stopPlay(); S.mic.stop(); S.mic = null; setMode('idle'); return toast('Patch cancelled'); }
+  if (S.mode === 'patchrec') return finishPatch();
+  if (S.mode !== 'idle' || !cur() || !S.sel) return;
+  await ensureCtx(); stopPlay(); S.ab = 'B';
+  const x = cur().data, snap = S.snap || Engine.snapSel(x, sr(), S.sel.a, S.sel.b), P = Math.min(S.pre, snap.a);
+  audioSession('play-and-record');
+  try { S.mic = await micStart(); } catch (e) { return micError(e); }
+  S.patchCtx = { x, snap, P };
+  if (P > .05) { setMode('preroll'); chips([['warn', '♪ Listen… speak when the lead-in ends']]); playRange(x, snap.a - P, snap.a, () => { if (S.mode === 'preroll') goPatchRec(); }); }
+  else goPatchRec();
+  loop();
+}
+function goPatchRec() { setMode('patchrec'); chips([['bad', '● Speak the new part now — tap Done when finished']]); }
+function finishPatch() {
+  const raw = S.mic.stop(); S.mic = null; const { x, snap, P } = S.patchCtx; S.patchCtx = null; setMode('idle');
+  const r = Engine.makePatch(x, sr(), snap, raw, P, { level: S.lvl });
+  if (r.error) { chips([['bad', '! ' + r.error]]); return toast(r.error); }
+  push(r.data, 'Patch', { a: r.start, b: r.end, oa: snap.a, ob: snap.b });
+  const gainDb = 20 * Math.log10(r.gain);
+  chips([['good', 'Patched ✓ ' + fmt(r.len)],
+    [snap.qa && snap.qb ? 'good' : 'warn', snap.qa && snap.qb ? 'Both joins at pauses' : '! A join is mid-sound — blended 30 ms'],
+    ['', S.lvl ? 'Loudness ' + (gainDb >= 0 ? '+' : '') + gainDb.toFixed(1) + ' dB' : 'Loudness unchanged']]);
+  hearJoin();
+}
+function hearJoin() { const c = cur(); if (!c || !c.patch) return; S.ab = 'B'; playRange(c.data, c.patch.a - 1.2, c.patch.b + 1.2); }
+
+/* ---------- modes + buttons ---------- */
+function setMode(m) { S.mode = m; if (m === 'idle') audioSession('playback'); refresh(); }
+function refresh() {
+  const c = cur(), idle = S.mode === 'idle', d = shown();
+  $('empty').style.display = c || S.mode === 'rec' ? 'none' : 'grid';
+  $('rec').textContent = S.mode === 'rec' ? 'Stop' : 'REC'; $('rec').classList.toggle('live', S.mode === 'rec');
+  $('rec').disabled = S.noMic || !(idle || S.mode === 'rec');
+  const p = $('patch'); p.textContent = S.mode === 'preroll' ? 'Listen…' : S.mode === 'patchrec' ? 'Done' : 'Patch';
+  p.classList.toggle('live', S.mode === 'patchrec'); p.disabled = !((idle && c && S.sel) || S.mode === 'preroll' || S.mode === 'patchrec');
+  $('play').textContent = S.src && idle ? '■' : '▶'; $('play').disabled = !(idle && d);
+  $('undo').disabled = !(idle && S.idx > 0); $('redo').disabled = !(idle && S.idx < S.hist.length - 1);
+  $('export').disabled = !(idle && c); $('playSel').disabled = !(idle && c && S.sel);
+  $('hear').disabled = !(idle && c && c.patch); $('ab').disabled = !(idle && S.idx > 0); $('clear').disabled = !(idle && S.sel);
+  $('ab').textContent = 'A/B · ' + (S.ab === 'A' ? 'Before' : 'After');
+  $('tDur').textContent = fmt(dur(d)); $('tVer').textContent = c ? (S.ab === 'A' ? 'before: ' + S.hist[S.idx - 1].label : 'v' + (S.idx + 1) + ' · ' + c.label) : '';
+  if (S.sel && S.snap) $('selInfo').textContent = fmt(S.snap.a) + ' → ' + fmt(S.snap.b) + ' · ' + (S.snap.b - S.snap.a).toFixed(2) + ' s';
+  else $('selInfo').textContent = c ? 'Drag across the bad part' : '—';
+  const words = $('lineText').textContent.trim().split(/\s+/).filter(Boolean).length;
+  $('lineInfo').textContent = words ? words + ' words' + (c ? ' · ' + Math.round(words / Math.max(.5, dur(c)) * 60) + ' wpm' : '') : '';
+  draw();
+}
+
+/* ---------- waveform ---------- */
+const cv = $('wave'), g = cv.getContext('2d'); let peaks = null, peaksKey = null;
+function size() { const r = cv.getBoundingClientRect(), k = window.devicePixelRatio || 1; cv.width = Math.round(r.width * k); cv.height = Math.round(r.height * k); peaksKey = null; draw(); }
+function getPeaks(data, w) {
+  const key = data.length + ':' + w + ':' + S.idx + S.ab; if (peaksKey === key) return peaks;
+  peaks = new Float32Array(w * 2); const per = data.length / w;
+  for (let i = 0; i < w; i++) { let mn = 0, mx = 0; const a = Math.floor(i * per), b = Math.min(data.length, Math.floor((i + 1) * per) || a + 1); for (let j = a; j < b; j++) { const v = data[j]; if (v < mn) mn = v; if (v > mx) mx = v; } peaks[i * 2] = mn; peaks[i * 2 + 1] = mx; }
+  peaksKey = key; return peaks;
+}
+function draw() {
+  const W = cv.width, H = cv.height; g.clearRect(0, 0, W, H);
+  const k = window.devicePixelRatio || 1;
+  if (S.mode === 'rec' && S.mic) { // live input bar
+    g.fillStyle = '#ff4d5e'; const l = Math.min(1, S.mic.level() * 6); g.fillRect(0, H / 2 - l * H / 2, W, l * H);
+    g.fillStyle = '#e8ecf3'; g.font = 13 * k + 'px system-ui'; g.fillText('● ' + fmt(S.mic.elapsed()), 10 * k, 20 * k); return;
+  }
+  const d = shown(); if (!d) return;
+  const D = dur(d), X = t => t / D * W, P = getPeaks(d.data, W);
+  if (d.patch && S.ab === 'B') { g.fillStyle = 'rgba(79,209,165,.14)'; g.fillRect(X(d.patch.a), 0, X(d.patch.b) - X(d.patch.a), H); }
+  if (S.sel) { const a = Math.min(S.sel.a, S.sel.b), b = Math.max(S.sel.a, S.sel.b); g.fillStyle = 'rgba(255,181,71,.18)'; g.fillRect(X(a), 0, X(b) - X(a), H); }
+  g.fillStyle = S.ab === 'A' ? '#8a94a6' : '#7aa7ff'; const mid = H / 2;
+  for (let i = 0; i < W; i++) { const y1 = mid - P[i * 2 + 1] * mid * .95, y2 = mid - P[i * 2] * mid * .95; g.fillRect(i, y1, 1, Math.max(1, y2 - y1)); }
+  if (S.snap) { g.strokeStyle = '#ffb547'; g.lineWidth = 2 * k; g.setLineDash([5 * k, 4 * k]);
+    [[S.snap.a, S.snap.qa], [S.snap.b, S.snap.qb]].forEach(([t, q]) => { g.strokeStyle = q ? '#4fd1a5' : '#ffb547'; g.beginPath(); g.moveTo(X(t), 0); g.lineTo(X(t), H); g.stroke(); });
+    g.setLineDash([]); }
+  let ph = S.cursor;
+  if (S.play) ph = S.play.off + (S.ctx.currentTime - S.play.at);
+  g.fillStyle = '#ffb547'; g.fillRect(X(ph) - k, 0, 2 * k, H);
+  $('tNow').textContent = fmt(ph);
+}
+function loop() { cancelAnimationFrame(S.raf); const f = () => { draw(); if (S.mic) $('meter').style.width = Math.min(100, S.mic.level() * 600) + '%'; else $('meter').style.width = '0';
+  if (S.play || S.mic) S.raf = requestAnimationFrame(f); }; S.raf = requestAnimationFrame(f); }
+
+/* selection gestures */
+const box = $('wbox');
+function tAt(ev) { const r = cv.getBoundingClientRect(), d = shown(); return Math.max(0, Math.min(dur(d), (ev.clientX - r.left) / r.width * dur(d))); }
+box.addEventListener('pointerdown', ev => {
+  if (S.mode !== 'idle' || !cur()) return; S.ab = 'B'; box.setPointerCapture(ev.pointerId);
+  const t = tAt(ev), r = cv.getBoundingClientRect(), px = 14 / r.width * dur(cur());
+  if (S.sel && Math.abs(t - S.sel.a) < px) S.drag = { edge: 'a', x0: ev.clientX };
+  else if (S.sel && Math.abs(t - S.sel.b) < px) S.drag = { edge: 'b', x0: ev.clientX };
+  else { S.sel = { a: t, b: t }; S.drag = { edge: 'b', x0: ev.clientX, fresh: true }; }
+  S.snap = null; draw();
+});
+box.addEventListener('pointermove', ev => { if (!S.drag) return; S.sel[S.drag.edge] = tAt(ev); draw(); });
+const endDrag = ev => {
+  if (!S.drag) return; const fresh = S.drag.fresh, moved = Math.abs(ev.clientX - S.drag.x0) > 6; S.drag = null;
+  if (fresh && !moved) { S.cursor = tAt(ev); S.sel = S.snap = null; if (S.src) togglePlay().then(togglePlay); refresh(); return; }
+  if (S.sel.b < S.sel.a) [S.sel.a, S.sel.b] = [S.sel.b, S.sel.a];
+  if (!S.ctx) { refresh(); return; }
+  S.snap = Engine.snapSel(cur().data, sr(), S.sel.a, S.sel.b); S.cursor = S.snap.a;
+  chips([[S.snap.qa ? 'good' : 'warn', S.snap.qa ? 'Start at a pause ✓' : '! Start mid-sound'], [S.snap.qb ? 'good' : 'warn', S.snap.qb ? 'End at a pause ✓' : '! End mid-sound'],
+         ['', S.snap.b - S.snap.a < .03 ? 'Insert point' : 'Replace ' + (S.snap.b - S.snap.a).toFixed(2) + ' s']]);
+  refresh();
+};
+box.addEventListener('pointerup', endDrag); box.addEventListener('pointercancel', endDrag);
+
+/* ---------- file in / out ---------- */
+$('load').onclick = () => S.mode === 'idle' && $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0]; $('file').value = ''; if (!f) return;
+  try { await ensureCtx(); const ab = await f.arrayBuffer(); const b = await new Promise((ok, no) => S.ctx.decodeAudioData(ab, ok, no));
+    const n = b.length, mono = new Float32Array(n);
+    for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / b.numberOfChannels; }
+    if (n / b.sampleRate > 600) return toast('File is over 10 minutes — load one line at a time');
+    push(mono, 'Loaded ' + f.name.slice(0, 24)); chips([['good', 'Loaded ' + fmt(n / b.sampleRate)]]);
+  } catch (e) { toast('Could not read that audio file'); }
+};
+$('export').onclick = async () => {
+  const c = cur(); if (!c) return;
+  const name = ($('lineText').textContent.trim().split(/\s+/).slice(0, 5).join('-').replace(/[^\w-]/g, '') || 'take') + '.wav';
+  const blob = new Blob([Engine.wav(c.data, sr())], { type: 'audio/wav' });
+  try { const file = new File([blob], name, { type: 'audio/wav' });
+    if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Saved ' + name);
+};
+
+/* ---------- wiring ---------- */
+$('rec').onclick = toggleRec; $('patch').onclick = togglePatch; $('play').onclick = togglePlay;
+$('undo').onclick = () => step(-1); $('redo').onclick = () => step(1); $('hear').onclick = hearJoin;
+$('playSel').onclick = async () => { if (!S.snap) return; await ensureCtx(); S.ab = 'B'; playRange(cur().data, S.snap.a - .4, S.snap.b + .4); };
+$('ab').onclick = async () => { stopPlay(); await ensureCtx(); S.ab = S.ab === 'A' ? 'B' : 'A'; peaksKey = null; refresh();
+  const c = cur(), d = shown(); if (!c || !c.patch) return;
+  if (S.ab === 'A') playRange(d.data, c.patch.oa - 1.2, c.patch.ob + 1.2); else playRange(d.data, c.patch.a - 1.2, c.patch.b + 1.2); };
+$('clear').onclick = () => { S.sel = S.snap = null; chips([]); refresh(); };
+$('helpBtn').onclick = () => $('help').classList.toggle('show');
+$('preSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.pre = +b.dataset.v; [...$('preSeg').children].forEach(x => x.classList.toggle('on', x === b)); };
+$('lvlSw').onclick = () => { S.lvl = !S.lvl; $('lvlSw').setAttribute('aria-pressed', S.lvl); };
+$('lineText').addEventListener('input', refresh);
+document.addEventListener('keydown', e => {
+  if (e.target.isContentEditable || e.metaKey || e.ctrlKey) return;
+  const k = e.key.toLowerCase();
+  if (k === ' ') { e.preventDefault(); togglePlay(); } else if (k === 'r') toggleRec(); else if (k === 'p') togglePatch();
+  else if (k === 'z') step(e.shiftKey ? 1 : -1); else if (k === 'escape') $('clear').click();
+});
+window.addEventListener('beforeunload', e => { if (S.hist.length) { e.preventDefault(); e.returnValue = ''; } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && S.mode !== 'idle') { if (S.mode === 'rec') toggleRec(); else if (S.mode === 'patchrec') finishPatch(); else togglePatch(); } });
+window.addEventListener('resize', size);
+if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { S.noMic = true; toast('This browser cannot record — you can still load a file', 4000); }
+size(); refresh();
+})();
+</script>
+</body></html>
